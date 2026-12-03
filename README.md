@@ -1,0 +1,84 @@
+# audit-drain-alerts
+
+A tiny Vercel app that receives your team's **Audit Log Drain** and posts a Teams
+card whenever a watched action happens — by default, a project getting connected
+to a GitHub repository (`project-git-repository-connected`, the event that fires
+when a v0 project is ejected to GitHub).
+
+Useful when you want to know, the moment it happens, that someone linked a
+project to a personal GitHub account.
+
+```
+Vercel audit log ──drain──▶ /api/drain?token=… ──▶ filter ──▶ Teams webhook
+                                               └──▶ /api/events (status page)
+```
+
+## Deploy
+
+```bash
+vercel deploy --prod
+```
+
+Set two environment variables:
+
+| Variable | What it does |
+| --- | --- |
+| `DRAIN_TOKEN` | Any random string. It goes in the drain URL so only Vercel's drain can post. Without it, the endpoint accepts anything. |
+| `TEAMS_WEBHOOK_URL` | A Teams channel incoming webhook. Until it's set, events are caught and listed but not posted. |
+
+Optional:
+
+| Variable | What it does |
+| --- | --- |
+| `ALERT_ACTIONS` | Comma-separated audit log actions to watch. Defaults to `project-git-repository-connected`. Example: `project-git-repository-connected,ai-gateway-api-key-created` |
+
+## Point your team's drain at it
+
+On your team: **Settings → Logs → Drains → Audit Log Drain**, format **JSON**, URL:
+
+```
+https://<your-deployment>/api/drain?token=<DRAIN_TOKEN>
+```
+
+Audit Log Drains are an Enterprise feature and apply to the whole team — filtering
+happens in this app, not in Vercel.
+
+## Test without a drain
+
+```bash
+curl -X POST "https://<your-deployment>/api/drain?token=<DRAIN_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '[{
+    "schema": "vercel.audit_log.v1",
+    "id": "uev_test",
+    "teamId": "team_xxx",
+    "projectId": "prj_xxx",
+    "action": "project-git-repository-connected",
+    "timestamp": '"$(date +%s000)"',
+    "actor": { "type": "user", "id": "user_xxx", "name": "Test User", "email": "test@example.com" },
+    "payload": { "org": "someuser", "repo": "my-app", "provider": "github" }
+  }]'
+```
+
+Expected response:
+
+```json
+{ "received": 1, "matched": 1, "forwarded": 1, "failures": 0 }
+```
+
+…and a card in your Teams channel.
+
+## Notes
+
+- `/api/events` (and the status page) keep an in-memory list per serverless
+  instance. It's for a quick look — the Teams channel is the real record. Swap in
+  Vercel Blob or Upstash if you want persisted history.
+- Drains send every team activity event; filtering server-side keeps it simple.
+  If you'd rather not ship all events out, poll the activity log API on a
+  schedule instead.
+- The full list of watchable action names is in the
+  [Activity Log docs](https://vercel.com/docs/activity-log).
+
+## License
+
+MIT

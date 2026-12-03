@@ -1,0 +1,5 @@
+.drain-token
+.env
+.env.*
+.vercel
+node_modules

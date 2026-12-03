@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Vercel audit alerts</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: #0a0a0a; color: #ededed; font-family: ui-monospace, "SF Mono", "Menlo", monospace; padding: 48px 24px; }
+  .wrap { max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 15px; font-weight: 500; letter-spacing: -0.02em; margin-bottom: 4px; }
+  h1 span { color: #888; font-weight: 400; }
+  p { font-size: 12px; line-height: 1.7; color: #a1a1a1; margin: 12px 0 28px; }
+  .label { font-size: 11px; color: #666; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 8px; }
+  .list { display: flex; flex-direction: column; gap: 8px; }
+  .event { border: 1px solid #222; border-radius: 6px; padding: 12px 14px; font-size: 12px; line-height: 1.6; }
+  .event b { color: #fff; }
+  .empty { border: 1px dashed #333; border-radius: 6px; padding: 24px; font-size: 12px; color: #666; text-align: center; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Audit alerts <span>· Vercel drain receiver</span></h1>
+    <p>Receives this team's Vercel audit log drain and posts to a Teams channel whenever a
+    watched action happens (by default: a project getting connected to a GitHub repository).</p>
+    <div class="label">Recently caught</div>
+    <div class="list" id="list"><div class="empty">no events yet</div></div>
+  </div>
+  <script>
+    async function refresh() {
+      try {
+        const r = await fetch('/api/events', { cache: 'no-store' });
+        const { count, events } = await r.json();
+        const list = document.getElementById('list');
+        if (!count) { list.innerHTML = '<div class="empty">no events yet</div>'; return; }
+        list.innerHTML = events.map((e) => {
+          const when = new Date(e.timestamp).toISOString().replace('T', ' ').slice(0, 19);
+          const repo = e.payload?.repo ? `<b>${e.payload?.org ? e.payload.org + '/' : ''}${e.payload.repo}</b>` : '<b>a repository</b>';
+          return `<div class="event">${e.action} — ${repo} by <b>${e.actor}</b> — ${when} UTC</div>`;
+        }).join('');
+      } catch {}
+    }
+    refresh();
+    setInterval(refresh, 5000);
+  </script>
+</body>
+</html>
