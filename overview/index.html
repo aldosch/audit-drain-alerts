@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>audit-drain-alerts — how it works</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0a0a0a; --panel: #111; --line: #222; --line-active: #fff;
+    --fg: #ededed; --dim: #a1a1a1; --faint: #666; --accent: #fff;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    background: var(--bg); color: var(--fg);
+    font-family: ui-monospace, "SF Mono", "Menlo", monospace;
+    padding: 56px 24px 80px;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; }
+
+  header h1 { font-size: 22px; font-weight: 500; letter-spacing: -0.02em; }
+  header h1 em { font-style: normal; color: var(--dim); font-weight: 400; }
+  header p { font-size: 13px; color: var(--dim); line-height: 1.7; margin: 10px 0 0; }
+  .controls { display: flex; gap: 10px; margin-top: 20px; }
+  .controls button {
+    background: none; border: 1px solid var(--line); color: var(--fg);
+    font: inherit; font-size: 12px; padding: 7px 14px; border-radius: 6px; cursor: pointer;
+  }
+  .controls button:hover { border-color: var(--faint); }
+
+  .timeline { list-style: none; padding: 0; margin: 40px 0 0; position: relative; }
+  .step { position: relative; display: grid; grid-template-columns: 44px 1fr; gap: 18px; padding-bottom: 34px; }
+  .spine { position: absolute; left: 21px; top: 34px; bottom: -4px; width: 2px; background: var(--line); }
+  .step:last-child .spine { display: none; }
+  .node {
+    position: relative; z-index: 1; width: 44px; height: 44px; border-radius: 50%;
+    border: 2px solid var(--line); background: var(--bg);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 16px; transition: border-color .5s, box-shadow .5s, transform .5s;
+  }
+  .step.active .node {
+    border-color: var(--line-active); transform: scale(1.12);
+    box-shadow: 0 0 24px rgba(255,255,255,0.22);
+  }
+  .packet {
+    position: absolute; z-index: 2; left: 13px; width: 18px; height: 18px; border-radius: 50%;
+    background: #fff; box-shadow: 0 0 16px 3px rgba(255,255,255,0.55);
+    transition: top .9s cubic-bezier(.6, 0, .2, 1), opacity .4s;
+    animation: breathe 1.6s ease-in-out infinite;
+  }
+  @keyframes breathe { 50% { transform: scale(.82); opacity: .75; } }
+
+  .card {
+    border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px;
+    transition: border-color .5s, background .5s, opacity .5s;
+    opacity: .45; background: var(--bg);
+  }
+  .step.active .card { border-color: #3a3a3a; background: var(--panel); opacity: 1; }
+  .card h2 { font-size: 13px; font-weight: 500; letter-spacing: -0.01em; }
+  .card h2 span { color: var(--faint); font-weight: 400; margin-right: 8px; }
+  .card p { font-size: 12px; color: var(--dim); line-height: 1.7; margin: 6px 0 0; }
+  .card p code { background: #1a1a1a; padding: 1px 5px; border-radius: 4px; color: #ccc; font-size: 11px; }
+
+  .artifact {
+    margin-top: 12px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden;
+    background: #0d0d0d; font-size: 11px; line-height: 1.6; color: #bbb;
+  }
+  .artifact .bar {
+    display: flex; align-items: center; gap: 6px; padding: 6px 10px;
+    border-bottom: 1px solid var(--line); color: var(--faint); font-size: 10px;
+  }
+  .artifact .bar i { width: 7px; height: 7px; border-radius: 50%; background: #333; display: inline-block; }
+  .artifact pre { padding: 10px 12px; overflow-x: auto; white-space: pre; }
+  .artifact .body { padding: 10px 12px; }
+  .artifact .k { color: #7ee1c1; } .artifact .s { color: #e5c07b; } .artifact .c { color: #666; }
+  .chat {
+    margin: 10px 12px 12px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: #101010;
+  }
+  .chat b { color: #fff; font-size: 11px; display: block; margin-bottom: 6px; }
+  .chat .row { font-size: 11px; color: #aaa; }
+  .chat .row i { color: #555; font-style: normal; display: inline-block; width: 62px; }
+  .tabs { display: flex; gap: 4px; margin: 10px 12px 0; }
+  .tabs span { font-size: 10px; color: var(--faint); border: 1px solid var(--line); border-radius: 4px; padding: 2px 7px; }
+  .tabs span.on { color: var(--fg); border-color: #3a3a3a; }
+
+  footer { margin-top: 24px; font-size: 12px; color: var(--faint); }
+  footer a { color: var(--dim); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .packet { animation: none; transition: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>audit-drain-alerts <em>· how it works</em></h1>
+    <p>Sixty seconds after someone links a project to a GitHub repository, an admin sees it in chat.
+       This is the path the event takes — from the click in v0 to the notification, and what happens next.</p>
+    <div class="controls">
+      <button id="toggle">pause</button>
+      <button id="restart">restart</button>
+    </div>
+  </header>
+
+  <ol class="timeline" id="timeline">
+    <div class="packet" id="packet"></div>
+
+    <li class="step">
+      <div class="spine"></div><div class="node">🧑‍💻</div>
+      <div class="card">
+        <h2><span>01</span>A user connects a repo</h2>
+        <p>Someone in v0 opens <code>Project → Settings → GitHub</code> and clicks <code>Connect</code>,
+           or publishes a GitHub-backed chat. v0 pushes the project's code to a GitHub repository.</p>
+        <div class="artifact">
+          <div class="bar"><i></i><i></i><i></i>v0 — project settings</div>
+          <div class="body">GitHub&nbsp;&nbsp;·&nbsp;&nbsp;org: <span class="s">some-user</span> · repo: <span class="s">my-app</span>
+            <div style="margin-top:8px;color:#fff;border:1px solid #333;border-radius:5px;display:inline-block;padding:3px 12px;">Connect</div>
+          </div>
+        </div>
+      </div>
+    </li>
+
+    <li class="step">
+      <div class="spine"></div><div class="node">📒</div>
+      <div class="card">
+        <h2><span>02</span>Vercel records the action</h2>
+        <p>The platform writes an audit event — <code>project-git-repository-connected</code> —
+           with the actor, the project, and the repo. Nothing else in this app cares about
+           any other event.</p>
+        <div class="artifact">
+          <div class="bar"><i></i><i></i><i></i>audit event</div>
+<pre>{
+  <span class="k">"action"</span>: <span class="s">"project-git-repository-connected"</span>,
+  <span class="k">"actor"</span>: { <span class="k">"email"</span>: <span class="s">"user@company.com"</span> },
+  <span class="k">"projectId"</span>: <span class="s">"prj_…"</span>,
+  <span class="k">"payload"</span>: { <span class="k">"org"</span>: <span class="s">"some-user"</span>, <span class="k">"repo"</span>: <span class="s">"my-app"</span> }
+}</pre>
+        </div>
+      </div>
+    </li>
+
+    <li class="step">
+      <div class="spine"></div><div class="node">🚚</div>
+      <div class="card">
+        <h2><span>03</span>The drain ships it out</h2>
+        <p>The team's Audit Log Drain (Enterprise, <code>Settings → Logs → Drains</code>) POSTs
+           every batch of team activity to this app as JSON. The URL carries a token so only
+           Vercel can post here.</p>
+        <div class="artifact">
+          <div class="bar"><i></i><i></i><i></i>drain delivery</div>
+<pre>POST <span class="s">/api/drain?token=…</span>
+[ { …event }, { …event }, … ]</pre>
+        </div>
+      </div>
+    </li>
+
+    <li class="step">
+      <div class="spine"></div><div class="node">🎯</div>
+      <div class="card">
+        <h2><span>04</span>The filter keeps what matters</h2>
+        <p>Only watched actions pass — <code>ALERT_ACTIONS</code> defaults to git connections.
+           Env-var changes, deployments, DNS edits: dropped. One event in, maybe one alert out.</p>
+        <div class="artifact">
+          <div class="bar"><i></i><i></i><i></i>api/drain.js</div>
+<pre><span class="k">const</span> ACTIONS = (process.env.<span class="k">ALERT_ACTIONS</span>
+  || <span class="s">"project-git-repository-connected"</span>).split(<span class="s">","</span>)
+
+<span class="k">const</span> hits = events.filter(e =&gt; ACTIONS.includes(e.action))
+<span class="c">// 1 received → 1 matched → everything else dropped</span></pre>
+        </div>
+      </div>
+    </li>
+
+    <li class="step">
+      <div class="spine"></div><div class="node">💬</div>
+      <div class="card">
+        <h2><span>05</span>A card lands in chat</h2>
+        <p>The webhook fires. Teams, Slack, and Discord get a formatted card;
+           anything else gets the raw event as JSON — whatever <code>WEBHOOK_URL</code> points at.</p>
+        <div class="artifact">
+          <div class="tabs"><span class="on">Teams</span><span>Slack</span><span>Discord</span><span>raw</span></div>
+          <div class="chat">
+            <b>🔗 GitHub repository connected</b>
+            <div class="row"><i>Who</i> user@company.com</div>
+            <div class="row"><i>Project</i> my-app (prj_…)</div>
+            <div class="row"><i>Repo</i> some-user/my-app</div>
+            <div class="row"><i>When</i> just now</div>
+          </div>
+        </div>
+      </div>
+    </li>
+
+    <li class="step">
+      <div class="spine"></div><div class="node">🛡️</div>
+      <div class="card">
+        <h2><span>06</span>An admin acts</h2>
+        <p>Within a minute of the click, someone with context can look: what repo, whose code,
+           personal or org account. Typical follow-ups — ask the user to disconnect and move the repo
+           into the org, or update the policy. The loop closes without anyone polling a dashboard.</p>
+        <div class="artifact">
+          <div class="bar"><i></i><i></i><i></i>follow-up</div>
+<pre><span class="c">□</span> check the repo: personal or org account?
+<span class="c">□</span> ask the user to disconnect / migrate
+<span class="c">□</span> adjust policy or watchlist if needed</pre>
+        </div>
+      </div>
+    </li>
+  </ol>
+
+  <footer>
+    Static page, zero dependencies, ~200 lines. <a href="https://github.com/aldosch/audit-drain-alerts">source</a>
+  </footer>
+</div>
+
+<script>
+  const steps = [...document.querySelectorAll('.step')];
+  const packet = document.getElementById('packet');
+  const toggle = document.getElementById('toggle');
+  const restart = document.getElementById('restart');
+  const DWELL = 3200;
+  let i = 0, playing = true, timer = null;
+
+  function placePacket() {
+    const node = steps[i].querySelector('.node');
+    const top = node.offsetTop + node.offsetHeight / 2 - 9;
+    packet.style.top = top + 'px';
+    packet.style.opacity = '1';
+  }
+  function setActive(n) {
+    i = (n + steps.length) % steps.length;
+    steps.forEach((s, k) => s.classList.toggle('active', k === i));
+    placePacket();
+  }
+  function tick() { setActive(i + 1); }
+  function arm() { clearInterval(timer); if (playing) timer = setInterval(tick, DWELL); }
+
+  steps.forEach((s, k) => s.addEventListener('click', () => { setActive(k); arm(); }));
+  toggle.addEventListener('click', () => {
+    playing = !playing;
+    toggle.textContent = playing ? 'pause' : 'play';
+    arm();
+  });
+  restart.addEventListener('click', () => { setActive(0); arm(); });
+  window.addEventListener('resize', placePacket);
+
+  setActive(0);
+  arm();
+</script>
+</body>
+</html>
