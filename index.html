@@ -36,8 +36,11 @@
         if (!count) { list.innerHTML = '<div class="empty">no events yet</div>'; return; }
         list.innerHTML = events.map((e) => {
           const when = new Date(e.timestamp).toISOString().replace('T', ' ').slice(0, 19);
-          const repo = e.payload?.repo ? `<b>${e.payload?.org ? e.payload.org + '/' : ''}${e.payload.repo}</b>` : '<b>a repository</b>';
-          return `<div class="event">${e.action} — ${repo} by <b>${e.actor}</b> — ${when} UTC</div>`;
+          let what = '';
+          if (e.payload?.repo) what = `connected <b>${e.payload?.org ? e.payload.org + '/' : ''}${e.payload.repo}</b>`;
+          else if (e.storeName) what = `store <b>${e.storeName}</b> (${e.region || 'unknown region'}) <b>${e.outcome || ''}</b>`;
+          else what = `<b>${e.action}</b>`;
+          return `<div class="event">${e.action} — ${what} by <b>${e.actor}</b> — ${when} UTC</div>`;
         }).join('');
       } catch {}
     }

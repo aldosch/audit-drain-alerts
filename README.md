@@ -26,7 +26,25 @@ Set environment variables:
 | `DRAIN_TOKEN` | Any random string. It goes in the drain URL so only Vercel's drain can post. Without it, the endpoint accepts anything. |
 | `WEBHOOK_URL` | Your alert webhook — Teams, Slack, Discord, or any HTTP endpoint. Until it's set, events are caught and listed but not posted. |
 | `WEBHOOK_FORMAT` | Optional: `teams`, `slack`, `discord`, or `raw`. If unset, the type is detected from the URL (hooks.slack.com → Slack, discord.com/api/webhooks → Discord, office.com/outlook.com/teams.microsoft → Teams, anything else → raw JSON). |
-| `ALERT_ACTIONS` | Optional: comma-separated audit log actions to watch. Defaults to `project-git-repository-connected`. Example: `project-git-repository-connected,ai-gateway-api-key-created` |
+| `ALERT_ACTIONS` | Optional: comma-separated audit log actions that alert directly. Defaults to `project-git-repository-connected`. Example: `project-git-repository-connected,ai-gateway-api-key-created` |
+| `DB_REGION` | Optional: the region your team's databases are supposed to live in (e.g. `aws-ap-southeast-2`). When set, every `storage-create` event is checked against it and a wrong-region store triggers an alert. |
+| `DB_ALERT_ALL` | Optional: `true` to alert on **every** store creation, not just wrong-region ones. Covers stores whose region can't be determined. |
+| `VERCEL_TOKEN` | Optional: a Vercel API token, used to look up a new store's region when the audit payload doesn't include it. |
+| `VERCEL_TEAM_ID` | Optional: the team ID for that lookup. |
+
+### Watching for databases created in the wrong region
+
+Set `DB_REGION` and every `storage-create` audit event gets checked:
+
+- Region found and matches `DB_REGION` → recorded, no alert.
+- Region found and doesn't match → alert: store, region, expected region, who, when.
+- Region can't be determined (some store types have no region metadata; a lookup
+  needs `VERCEL_TOKEN` + `VERCEL_TEAM_ID`) → recorded as `unknown`, no alert.
+  Set `DB_ALERT_ALL=true` if you want to see those too.
+
+Region values are the provider's, not Vercel's — Neon uses AWS region ids like
+`aws-ap-southeast-2`. Check the product's `metadataSchema` for valid values; the
+alert shows the store's actual `metadata.region` so mismatches are easy to spot.
 
 Formats:
 - **teams** — a card with who / project / repo / when
